@@ -20,7 +20,7 @@ async def events(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         message = "Upcoming furmeets events:\n"
         for event in event_list:
-            message += f"- {event['description']} on {event['date']}\n"
+            message += f"- {event['description']} on {event['event_start']} to {event['event_end']}\n"
         await update.message.reply_text(message)
     except Exception as e:
         await update.message.reply_text(f"Sowwie Error fetching events, API said: {e}")
