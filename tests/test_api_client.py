@@ -1,20 +1,24 @@
 import unittest
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
+import main
 from bot.api_client import furmeetsApi
-from bot.handlers import associate, create_event
+from bot.handlers import associate, channel_command, create_event, events
 from main import post_shutdown
+from telegram import Bot, Update
 from telegram.error import TelegramError
+from telegram.ext import MessageHandler
 
 
 class ApiClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_events_and_shutdown(self):
         def respond(request):
             self.assertEqual(request.url.path, "/events")
+            self.assertEqual(request.url.params["external_id"], "-10012345")
             return httpx.Response(200, json={"data": [{"description": "Meet"}]})
 
         client = httpx.AsyncClient(
@@ -24,7 +28,7 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         with patch("bot.api_client.httpx.AsyncClient", return_value=client):
             api = furmeetsApi()
 
-        self.assertEqual(await api.getEvents(), {"data": [{"description": "Meet"}]})
+        self.assertEqual(await api.getEvents(-10012345), {"data": [{"description": "Meet"}]})
         with patch("main.api", api):
             await post_shutdown(None)
         self.assertTrue(client.is_closed)
@@ -97,35 +101,146 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AssociateHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.message = SimpleNamespace(reply_text=AsyncMock(), sender_chat=None)
+        self.update = SimpleNamespace(
+            effective_message=self.message,
+            effective_chat=SimpleNamespace(id=-10012345, type="supergroup", title="Test"),
+            effective_user=SimpleNamespace(id=42),
+            channel_post=None,
+        )
+        self.context = SimpleNamespace(
+            args=["abc"],
+            bot=SimpleNamespace(get_chat_member=AsyncMock(
+                return_value=SimpleNamespace(status="administrator")
+            )),
+        )
+
     async def test_associate_replies_with_result(self):
-        message = SimpleNamespace(reply_text=AsyncMock())
-        with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
-            redeem.return_value = {"success": True}
-            await associate(
-                SimpleNamespace(message=message, effective_chat=SimpleNamespace(id=-10012345)),
-                SimpleNamespace(args=["abc"]),
-            )
-        redeem.assert_awaited_once_with("abc", -10012345)
-        message.reply_text.assert_awaited_once_with("Association result: {'success': True}")
+        for status in ("administrator", "creator"):
+            with self.subTest(status=status):
+                self.context.bot.get_chat_member.return_value.status = status
+                self.message.reply_text.reset_mock()
+                with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
+                    redeem.return_value = {"verified_at": "today"}
+                    await associate(self.update, self.context)
+                self.context.bot.get_chat_member.assert_awaited_with(-10012345, 42)
+                redeem.assert_awaited_once_with("abc", -10012345)
+                self.message.reply_text.assert_awaited_once_with(
+                    "Successfuly associated chat Test, at today uwu"
+                )
 
     async def test_associate_requires_a_code(self):
-        message = SimpleNamespace(reply_text=AsyncMock())
+        self.context.args = []
         with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
-            await associate(SimpleNamespace(message=message), SimpleNamespace(args=[]))
+            await associate(self.update, self.context)
         redeem.assert_not_awaited()
-        message.reply_text.assert_awaited_once_with("Please use /assoc <association code>.")
+        self.message.reply_text.assert_awaited_once_with("Please use /assoc <association code>.")
 
     async def test_associate_reports_api_errors(self):
-        message = SimpleNamespace(reply_text=AsyncMock())
         with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
             redeem.side_effect = ValueError("invalid code")
-            await associate(
-                SimpleNamespace(message=message, effective_chat=SimpleNamespace(id=-10012345)),
-                SimpleNamespace(args=["bad"]),
-            )
-        message.reply_text.assert_awaited_once_with(
+            await associate(self.update, self.context)
+        self.message.reply_text.assert_awaited_once_with(
             "Sowwie Error associating, API said: invalid code"
         )
+
+    async def test_rejects_non_admin_private_anonymous_and_failed_lookup(self):
+        for case in ("member", "private", "anonymous", "missing_user", "lookup_failure"):
+            with self.subTest(case=case):
+                self.setUp()
+                if case == "member":
+                    self.context.bot.get_chat_member.return_value.status = "member"
+                elif case == "private":
+                    self.update.effective_chat.type = "private"
+                elif case == "anonymous":
+                    self.message.sender_chat = SimpleNamespace(id=-10012345)
+                elif case == "missing_user":
+                    self.update.effective_user = None
+                else:
+                    self.context.bot.get_chat_member.side_effect = TelegramError("unavailable")
+                with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
+                    await associate(self.update, self.context)
+                redeem.assert_not_awaited()
+                self.message.reply_text.assert_awaited_once()
+
+    async def test_channel_post_can_associate(self):
+        self.update.effective_chat.type = "channel"
+        self.update.effective_user = None
+        self.update.channel_post = self.message
+        with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
+            redeem.return_value = {"verified_at": "today"}
+            await associate(self.update, self.context)
+        redeem.assert_awaited_once_with("abc", -10012345)
+        self.context.bot.get_chat_member.assert_not_awaited()
+
+    async def test_channel_without_channel_post_is_rejected(self):
+        self.update.effective_chat.type = "channel"
+        with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
+            await associate(self.update, self.context)
+        redeem.assert_not_awaited()
+
+
+class EventHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_events_passes_chat_id(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(effective_message=message, effective_chat=SimpleNamespace(id=-10012345))
+        with patch("bot.handlers.api.getEvents", new_callable=AsyncMock) as get_events:
+            get_events.return_value = {"data": [
+                {"description": "Meet", "event_start": "start", "event_end": "end"}
+            ]}
+            await events(update, SimpleNamespace())
+        get_events.assert_awaited_once_with(-10012345)
+        message.reply_text.assert_awaited_once_with(
+            "Upcoming furmeets events:\n- Meet on start to end\n"
+        )
+
+    async def test_channel_command_dispatches_and_respects_bot_name(self):
+        message = SimpleNamespace(text="/assoc@TestBot abc", reply_text=AsyncMock())
+        update = SimpleNamespace(
+            channel_post=message, effective_message=message,
+            effective_chat=SimpleNamespace(id=-10012345, type="channel", title="Test"),
+            effective_user=None,
+        )
+        context = SimpleNamespace(bot=SimpleNamespace(username="TestBot"))
+        with patch("bot.handlers.api.associate", new_callable=AsyncMock) as redeem:
+            redeem.return_value = {"verified_at": "today"}
+            await channel_command(update, context)
+            redeem.assert_awaited_once_with("abc", -10012345)
+            message.text = "/assoc@OtherBot abc"
+            await channel_command(update, context)
+            redeem.assert_awaited_once()
+
+        message.text = "/events"
+        with patch("bot.handlers.api.getEvents", new_callable=AsyncMock) as get_events:
+            get_events.return_value = {"data": []}
+            await channel_command(update, context)
+        get_events.assert_awaited_once_with(-10012345)
+
+    def test_channel_post_filter_matches_unedited_commands(self):
+        app = MagicMock()
+        builder = MagicMock()
+        builder.token.return_value = builder
+        builder.post_shutdown.return_value = builder
+        builder.build.return_value = app
+        with patch("main.ApplicationBuilder", return_value=builder):
+            main.main()
+        handler = next(
+            call.args[0] for call in app.add_handler.call_args_list
+            if isinstance(call.args[0], MessageHandler)
+        )
+        bot = Bot("123:ABC")
+        data = {
+            "update_id": 1,
+            "channel_post": {
+                "message_id": 1, "date": 0,
+                "chat": {"id": -10012345, "type": "channel", "title": "Test"},
+                "text": "/assoc abc",
+            },
+        }
+        self.assertTrue(handler.check_update(Update.de_json(data, bot)))
+        data["edited_channel_post"] = data.pop("channel_post")
+        self.assertFalse(handler.check_update(Update.de_json(data, bot)))
 
 
 class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):

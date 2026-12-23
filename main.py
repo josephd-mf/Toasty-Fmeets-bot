@@ -3,9 +3,11 @@ from dotenv import load_dotenv
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
+    MessageHandler,
+    filters,
 )
 
-from bot.handlers import start, events, api, associate, create_event
+from bot.handlers import start, events, api, associate, create_event, channel_command
 
 load_dotenv()
 
@@ -36,6 +38,14 @@ def main():
 
     application.add_handler(
         CommandHandler("createevent", create_event)
+    )
+
+    application.add_handler(
+        MessageHandler(
+            filters.UpdateType.CHANNEL_POST
+            & filters.Regex(r"(?i)^/(?:assoc|events)(?:@\w+)?(?:\s|$)"),
+            channel_command,
+        )
     )
 
     print("Toasty is making toast...")

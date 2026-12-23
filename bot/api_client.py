@@ -15,8 +15,8 @@ class furmeetsApi:
            timeout=15.0
        )
 
-    async def getEvents(self):
-        response = await self.client.get("/events")
+    async def getEvents(self, external_id):
+        response = await self.client.get("/events", params={"external_id": external_id})
         response.raise_for_status()
         return response.json()
 

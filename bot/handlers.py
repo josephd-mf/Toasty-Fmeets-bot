@@ -21,28 +21,60 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def events(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        result = await api.getEvents()
+        result = await api.getEvents(update.effective_chat.id)
         event_list = result.get("data", [])
         if not event_list:
-            await update.message.reply_text("Sowwie, No events found :(")
+            await update.effective_message.reply_text("Sowwie, No events found :(")
             return
         message = "Upcoming furmeets events:\n"
         for event in event_list:
             message += f"- {event['description']} on {event['event_start']} to {event['event_end']}\n"
-        await update.message.reply_text(message)
+        await update.effective_message.reply_text(message)
     except Exception as e:
-        await update.message.reply_text(f"Sowwie Error fetching events, API said: {e}")
+        await update.effective_message.reply_text(f"Sowwie Error fetching events, API said: {e}")
 
 async def associate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not message or not chat:
+        return
+    if chat.type == ChatType.CHANNEL and update.channel_post:
+        pass
+    elif chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and user and not message.sender_chat:
+        try:
+            member = await context.bot.get_chat_member(chat.id, user.id)
+        except TelegramError:
+            await message.reply_text("Sowwie, I couldn't verify your administrator status.")
+            return
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            await message.reply_text("Sowwie, only administrators can associate this chat.")
+            return
+    else:
+        await message.reply_text("Please use this command as an admin in a group or channel.")
+        return
+
     if not context.args:
-        await update.message.reply_text("Please use /assoc <association code>.")
+        await message.reply_text("Please use /assoc <association code>.")
         return
     try:
         code = context.args[0]
-        result = await api.associate(code, update.effective_chat.id)
-        await update.message.reply_text(f"Successfuly associated chat {update.effective_chat.title}, at {result['verified_at']} uwu")
+        result = await api.associate(code, chat.id)
+        await message.reply_text(f"Successfuly associated chat {chat.title}, at {result['verified_at']} uwu")
     except Exception as e:
-        await update.message.reply_text(f"Sowwie Error associating, API said: {e}")
+        await message.reply_text(f"Sowwie Error associating, API said: {e}")
+
+
+async def channel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    parts = update.channel_post.text.split()
+    command, _, target = parts[0][1:].partition("@")
+    if target and target.lower() != context.bot.username.lower():
+        return
+    context.args = parts[1:]
+    if command.lower() == "assoc":
+        await associate(update, context)
+    elif command.lower() == "events":
+        await events(update, context)
 
 
 async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -61,7 +93,7 @@ async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await message.reply_text("Sowwie, I couldn't verify your administrator status.")
         return
     if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-        await message.reply_text("Only group administrators can create events.")
+        await message.reply_text("Sowwie, only group administrators can create events.")
         return
 
     usage = (
