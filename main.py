@@ -5,7 +5,7 @@ from telegram.ext import (
     CommandHandler,
 )
 
-from bot.handlers import start, events, api
+from bot.handlers import start, events, api, associate, create_event
 
 load_dotenv()
 
@@ -28,6 +28,14 @@ def main():
 
     application.add_handler(
         CommandHandler("events", events)
+    )
+
+    application.add_handler(
+        CommandHandler("assoc", associate)
+    )
+
+    application.add_handler(
+        CommandHandler("createevent", create_event)
     )
 
     print("Toasty is making toast...")
