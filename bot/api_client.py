@@ -20,13 +20,12 @@ class furmeetsApi:
         response.raise_for_status()
         return response.json()
 
-    async def createEvent(self, organisation_id, external_id, description, event_start, event_end):
+    async def createEvent(self, external_id, description, event_start, event_end):
         response = await self.client.post(
             "/events",
             json={
                 "source": "telegram",
                 "external_id": str(external_id),
-                "organisation_id": organisation_id,
                 "description": description,
                 "event_start": event_start,
                 "event_end": event_end,

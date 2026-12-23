@@ -15,7 +15,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     "Beep boop, I am toasty your furmeents proot\n\n  " \
     "Use /events to view your events list :3\n" \
     "Use /assoc <association code> to associate.\n" \
-    "Group admins: /createevent <organisation ID> | <start YYYY-MM-DD HH:MM:SS> | "
+    "Group admins: /createevent <start YYYY-MM-DD HH:MM:SS> | "
     "<end YYYY-MM-DD HH:MM:SS> | <description>" \
     "")
 
@@ -65,19 +65,16 @@ async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     usage = (
-        "Use /createevent <organisation ID> | <start YYYY-MM-DD HH:MM:SS> | "
+        "Use /createevent <start YYYY-MM-DD HH:MM:SS> | "
         "<end YYYY-MM-DD HH:MM:SS> | <description>."
     )
     parts = message.text.split(maxsplit=1)
-    fields = [field.strip() for field in parts[1].split("|", 3)] if len(parts) == 2 else []
-    if len(fields) != 4 or not all(fields):
+    fields = [field.strip() for field in parts[1].split("|", 2)] if len(parts) == 2 else []
+    if len(fields) != 3 or not all(fields):
         await message.reply_text(usage)
         return
     try:
-        organisation_id = int(fields[0])
-        if organisation_id <= 0:
-            raise ValueError("Invalid organisation ID")
-        for date in fields[1:3]:
+        for date in fields[:2]:
             if datetime.strptime(date, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d %H:%M:%S") != date:
                 raise ValueError("Invalid date format")
     except ValueError:
@@ -85,7 +82,7 @@ async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     try:
-        await api.createEvent(organisation_id, chat.id, fields[3], fields[1], fields[2])
+        await api.createEvent(chat.id, fields[2], fields[0], fields[1])
     except httpx.HTTPError as error:
         await message.reply_text(f"Sowwie, error creating event: {error}")
         return

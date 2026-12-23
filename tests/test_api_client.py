@@ -66,7 +66,6 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(request.content), {
                 "source": "telegram",
                 "external_id": "-10012345",
-                "organisation_id": 3,
                 "description": "Community meetup",
                 "event_start": "2027-01-30 12:00:00",
                 "event_end": "2027-01-30 14:00:00",
@@ -80,7 +79,7 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         with patch("bot.api_client.httpx.AsyncClient", return_value=client):
             api = furmeetsApi()
         self.assertEqual(
-            await api.createEvent(3, -10012345, "Community meetup",
+            await api.createEvent(-10012345, "Community meetup",
                                   "2027-01-30 12:00:00", "2027-01-30 14:00:00"),
             {"id": 10},
         )
@@ -94,7 +93,7 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
         with patch("bot.api_client.httpx.AsyncClient", return_value=client):
             api = furmeetsApi()
         with self.assertRaises(httpx.HTTPStatusError):
-            await api.createEvent(3, -10012345, "Meet", "start", "end")
+            await api.createEvent(-10012345, "Meet", "start", "end")
 
 
 class AssociateHandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -132,7 +131,7 @@ class AssociateHandlerTests(unittest.IsolatedAsyncioTestCase):
 class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.message = SimpleNamespace(
-            text="/createevent 3 | 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Community meetup",
+            text="/createevent 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Community meetup",
             sender_chat=None,
             reply_text=AsyncMock(),
         )
@@ -155,7 +154,7 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
                     await create_event(self.update, self.context)
                 self.context.bot.get_chat_member.assert_awaited_with(-10012345, 42)
                 create.assert_awaited_once_with(
-                    3, -10012345, "Community meetup",
+                    -10012345, "Community meetup",
                     "2027-01-30 12:00:00", "2027-01-30 14:00:00",
                 )
                 self.message.reply_text.assert_awaited_with("Event created successfully!")
@@ -180,9 +179,9 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_invalid_fields(self):
         for text in (
             "/createevent",
-            "/createevent 0 | 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Meet",
-            "/createevent 3 | invalid | 2027-01-30 14:00:00 | Meet",
-            "/createevent 3 | 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | ",
+            "/createevent 3 | 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Meet",
+            "/createevent invalid | 2027-01-30 14:00:00 | Meet",
+            "/createevent 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | ",
         ):
             with self.subTest(text=text):
                 self.message.text = text
@@ -191,6 +190,15 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
                     await create_event(self.update, self.context)
                 create.assert_not_awaited()
                 self.message.reply_text.assert_awaited_once()
+
+    async def test_description_can_contain_separator(self):
+        self.message.text += " | bring snacks"
+        with patch("bot.handlers.api.createEvent", new_callable=AsyncMock) as create:
+            await create_event(self.update, self.context)
+        create.assert_awaited_once_with(
+            -10012345, "Community meetup | bring snacks",
+            "2027-01-30 12:00:00", "2027-01-30 14:00:00",
+        )
 
     async def test_telegram_failure_fails_closed(self):
         self.context.bot.get_chat_member.side_effect = TelegramError("unavailable")
