@@ -1,9 +1,81 @@
-# Toasty-Fmeets-bot
-Telegram bot for fmeets.io
+# Toasty Fmeets Bot
 
-- Group administrators and owners can associate their group with
-  `/assoc <association code>`. Channel administrators can post the same
-  command in their channel; the code will be visible to channel subscribers.
-- `/events` sends the current Telegram chat ID as the `external_id` query
-  parameter to `GET /events`. The API must use it to filter by the owning
-  organisation.
+Toasty is a Telegram bot for associating chats with fmeets.io organisations and
+managing events.
+
+## Getting started
+
+1. Add the bot to your Telegram group or channel. For channels, add it as an
+   administrator with permission to post messages.
+2. Obtain an association code for your organisation.
+3. As a group or channel administrator, send:
+
+   ```text
+   /assoc <association code>
+   ```
+
+   In a group, the bot checks that you are an administrator or owner. Anonymous
+   group administrators must send the command as themselves.
+
+   **Channel posts are visible to subscribers**, including the association code.
+
+## Commands
+
+### `/start`
+
+Display the bot's help message in a private chat or group.
+
+### `/assoc <association code>`
+
+Associate the current group or channel with an organisation. Only group
+administrators or owners can run this command in groups; in channels, send it as
+a channel post.
+
+### `/events`
+
+List events for the organisation associated with the current chat. The bot sends
+the chat ID as the `external_id` query parameter to `GET /events`; the API must
+use that parameter to filter the results.
+
+### `/createevent`
+
+Create an event from an associated group or supergroup. The sender must be an
+identified group administrator or owner; anonymous admin messages and channel
+posts are not supported.
+
+```text
+/createevent <start YYYY-MM-DD HH:MM:SS> | <end YYYY-MM-DD HH:MM:SS> | <description>
+```
+
+For example:
+
+```text
+/createevent 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Community meetup
+```
+
+Both dates must use the exact format shown, including seconds. The description
+must not be empty.
+
+## Running the bot
+
+Install the dependencies in a Python virtual environment and configure a
+Telegram bot token and the fmeets API base URL:
+
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Create a `.env` file in the project directory:
+
+```text
+TELEGRAM_BOT_TOKEN=your-telegram-bot-token
+FURMEETS_API_URL=https://your-api.example
+```
+
+Keep the token private. Start the bot with:
+
+```powershell
+python main.py
+```
