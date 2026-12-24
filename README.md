@@ -60,7 +60,8 @@ must not be empty.
 
 In an associated group or supergroup, identified administrators and owners can
 send `/modifyevent` to select one of the five most recently created events.
-Tap an event to receive a copyable command, then edit and send it:
+Tap an event to receive a command and a clipboard button, then edit and send it.
+For commands longer than 256 characters, copy the displayed text manually:
 
 ```text
 /modifyevent <id> | <start YYYY-MM-DD HH:MM:SS> | <end YYYY-MM-DD HH:MM:SS> | <description>

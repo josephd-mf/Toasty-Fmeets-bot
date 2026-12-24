@@ -95,12 +95,41 @@ class ModifyEventHandlerTests(unittest.IsolatedAsyncioTestCase):
             await select_event_to_modify(self.update, self.context)
         self.assertEqual(recent.await_count, 2)
         self.update.callback_query.answer.assert_awaited_once()
-        self.message.reply_text.assert_awaited_once_with(
+        reply = self.message.reply_text.await_args
+        self.assertEqual(
+            reply.args[0],
             "Copy and edit this command:\n"
             "<code>/modifyevent 7 | 2027-01-30 12:00:00 | "
             "2027-01-30 14:00:00 | Meet &lt;friends&gt; | snacks</code>",
-            parse_mode="HTML",
         )
+        self.assertEqual(reply.kwargs["parse_mode"], "HTML")
+        button = reply.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(button.text, "Copy command")
+        self.assertEqual(
+            button.copy_text.text,
+            "/modifyevent 7 | 2027-01-30 12:00:00 | "
+            "2027-01-30 14:00:00 | Meet <friends> | snacks",
+        )
+
+    async def test_copy_button_length_limit_and_manual_fallback(self):
+        prefix = "/modifyevent 7 | 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | "
+        self.update.callback_query = SimpleNamespace(data="modifyevent:7", answer=AsyncMock())
+        for length in (256, 257):
+            with self.subTest(length=length):
+                self.message.reply_text.reset_mock()
+                description = "x" * (length - len(prefix) - 1) + "\U0001f43e"
+                event = {**EVENT, "description": description}
+                with patch("bot.handlers.api.getRecentEvents", new_callable=AsyncMock) as recent:
+                    recent.return_value = [event]
+                    await select_event_to_modify(self.update, self.context)
+                reply = self.message.reply_text.await_args
+                self.assertIn(f"<code>{prefix}{description}</code>", reply.args[0])
+                if length == 256:
+                    button = reply.kwargs["reply_markup"].inline_keyboard[0][0]
+                    self.assertEqual(button.copy_text.text, prefix + description)
+                else:
+                    self.assertIn("exceeds Telegram's 256-character", reply.args[0])
+                    self.assertNotIn("reply_markup", reply.kwargs)
 
     async def test_modifies_event_with_description_separator(self):
         self.message.text = (

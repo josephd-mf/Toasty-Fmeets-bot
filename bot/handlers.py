@@ -3,8 +3,8 @@ from html import escape
 import os
 
 import httpx
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.constants import ChatMemberStatus, ChatType
+from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ChatMemberStatus, ChatType, InlineKeyboardButtonLimit
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 from bot.api_client import furmeetsApi
@@ -242,6 +242,17 @@ async def select_event_to_modify(update: Update, context: ContextTypes.DEFAULT_T
     if len(command.encode("utf-16-le")) // 2 > 4000:
         await update.effective_message.reply_text("Sowwie, this event is too long to copy as a command.")
         return
+    if len(command) > InlineKeyboardButtonLimit.MAX_COPY_TEXT:
+        await update.effective_message.reply_text(
+            "This command exceeds Telegram's 256-character copy button limit. "
+            f"Copy and edit it manually:\n<code>{escape(command)}</code>",
+            parse_mode="HTML",
+        )
+        return
     await update.effective_message.reply_text(
-        f"Copy and edit this command:\n<code>{escape(command)}</code>", parse_mode="HTML"
+        f"Copy and edit this command:\n<code>{escape(command)}</code>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Copy command", copy_text=CopyTextButton(command))
+        ]]),
     )
