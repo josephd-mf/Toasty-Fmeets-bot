@@ -56,6 +56,25 @@ For example:
 Both dates must use the exact format shown, including seconds. The description
 must not be empty.
 
+### `/modifyevent`
+
+In an associated group or supergroup, identified administrators and owners can
+send `/modifyevent` to select one of the five most recently created events.
+Tap an event to receive a copyable command, then edit and send it:
+
+```text
+/modifyevent <id> | <start YYYY-MM-DD HH:MM:SS> | <end YYYY-MM-DD HH:MM:SS> | <description>
+```
+
+The bot requests `GET /events/recent` with the chat's `external_id` and sends
+`PUT /events/{id}` with the same Telegram source, external ID and event fields
+as event creation. **Before enabling this command, the API must verify that the
+event belongs to the organisation associated with that external ID.** The
+currently published Swagger specification does not document such a check. Once
+that API protection is deployed, set `FURMEETS_MODIFYEVENT_ENABLED=true` in
+`.env` and restart the bot. Event updates are disabled by default; listing
+recent events remains available.
+
 ## Running the bot
 
 Install the dependencies in a Python virtual environment and configure a

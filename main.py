@@ -3,11 +3,15 @@ from dotenv import load_dotenv
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
+    CallbackQueryHandler,
     MessageHandler,
     filters,
 )
 
-from bot.handlers import start, events, api, associate, create_event, channel_command
+from bot.handlers import (
+    start, events, api, associate, create_event, channel_command,
+    modify_event, select_event_to_modify,
+)
 
 load_dotenv()
 
@@ -38,6 +42,14 @@ def main():
 
     application.add_handler(
         CommandHandler("createevent", create_event)
+    )
+
+    application.add_handler(
+        CommandHandler("modifyevent", modify_event)
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(select_event_to_modify, pattern=r"^modifyevent:")
     )
 
     application.add_handler(

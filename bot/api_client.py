@@ -34,6 +34,27 @@ class furmeetsApi:
         response.raise_for_status()
         return response.json()
 
+    async def getRecentEvents(self, external_id):
+        response = await self.client.get(
+            "/events/recent", params={"external_id": str(external_id)}
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def modifyEvent(self, event_id, external_id, description, event_start, event_end):
+        response = await self.client.put(
+            f"/events/{event_id}",
+            json={
+                "source": "telegram",
+                "external_id": str(external_id),
+                "description": description,
+                "event_start": event_start,
+                "event_end": event_end,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
     async def getEventById(self, event_id):
             response = await self.client.get(f"/events/{event_id}")
             response.raise_for_status()
