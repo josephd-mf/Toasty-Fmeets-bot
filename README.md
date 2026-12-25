@@ -74,12 +74,7 @@ For commands longer than 256 characters, copy the displayed text manually:
 
 The bot requests `GET /events/recent` with the chat's `external_id` and sends
 `PUT /events/{id}` with the same Telegram source, external ID and event fields
-as event creation. **Before enabling this command, the API must verify that the
-event belongs to the organisation associated with that external ID.** The
-currently published Swagger specification does not document such a check. Once
-that API protection is deployed, set `FURMEETS_MODIFYEVENT_ENABLED=true` in
-`.env` and restart the bot. Event updates are disabled by default; listing
-recent events remains available.
+as event creation.
 
 ### `/removeevent`
 
