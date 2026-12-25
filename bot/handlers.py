@@ -177,8 +177,8 @@ async def check_event_clashes(update, context, action, event_id, description, ev
     if remaining:
         details += f"\n... and {remaining} more."
     await message.reply_text(
-        f"Found {len(clashes)} event(s) starting on {event_start[:10]}:\n{details}\n\n"
-        f"Continue with event {'creation' if action == 'create' else 'modification'}, or cancel?",
+        f"Beep boop! Found {len(clashes)} clashing event(s) starting on {event_start[:10]}:\n{details}\n\n"
+        f"Continue with event {'creation' if action == 'create' else 'modification'}, or cancel uwu?",
         reply_markup=InlineKeyboardMarkup([[
             InlineKeyboardButton("Continue", callback_data=f"eventclash:continue:{token}"),
             InlineKeyboardButton("Cancel", callback_data=f"eventclash:cancel:{token}"),
