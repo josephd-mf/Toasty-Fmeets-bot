@@ -54,7 +54,12 @@ For example:
 ```
 
 Both dates must use the exact format shown, including seconds. The description
-must not be empty.
+must not be empty. Before creating or modifying an event, the bot checks for
+events across organisations starting on the same calendar date. If there are
+matches, the initiating administrator can continue or cancel using the buttons.
+Confirmations expire after 15 minutes or a bot restart; to change the date,
+cancel and send an updated command. Clash checking is advisory, uses the start
+date only, and does not prevent other events being created in the meantime.
 
 ### `/modifyevent`
 
@@ -79,8 +84,9 @@ recent events remains available.
 ### `/removeevent`
 
 In an associated group or supergroup, identified administrators and owners can
-send `/removeevent` to list the five most recently created events and their IDs.
-To delete an event, send:
+send `/removeevent` to select one of the five most recently created events.
+Tap an event to receive a command and clipboard button, then copy and send the
+command to delete it. You can also send the command directly:
 
 ```text
 /removeevent <id>

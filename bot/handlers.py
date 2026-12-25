@@ -1,6 +1,8 @@
 from datetime import datetime
 from html import escape
 import os
+import secrets
+import time
 
 import httpx
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -112,11 +114,120 @@ def valid_event_dates(dates):
         return False
 
 
+async def submit_event(update, action, event_id, description, event_start, event_end):
+    message = update.effective_message
+    try:
+        if action == "create":
+            await api.createEvent(update.effective_chat.id, description, event_start, event_end)
+        else:
+            await api.modifyEvent(event_id, update.effective_chat.id, description, event_start, event_end)
+    except httpx.HTTPError as error:
+        verb = "creating" if action == "create" else "modifying"
+        await message.reply_text(f"Sowwie, error {verb} event: {error}")
+        return
+    except ValueError:
+        await message.reply_text("Sowwie, the API returned an invalid response.")
+        return
+    await message.reply_text(f"Event {'created' if action == 'create' else 'modified'} successfully!")
+
+
+async def check_event_clashes(update, context, action, event_id, description, event_start, event_end):
+    message = update.effective_message
+    try:
+        clashes = await api.getEventClashes(event_start[:10], event_id)
+        if not isinstance(clashes, list) or any(
+            not isinstance(event, dict)
+            or not isinstance(event.get("description"), str)
+            or not isinstance(event.get("event_start"), str)
+            for event in clashes
+        ):
+            raise ValueError("Invalid clash response")
+    except httpx.HTTPError as error:
+        await message.reply_text(f"Sowwie, error checking event clashes: {error}")
+        return
+    except ValueError:
+        await message.reply_text("Sowwie, the API returned an invalid response.")
+        return
+
+    if not clashes:
+        await submit_event(update, action, event_id, description, event_start, event_end)
+        return
+
+    pending = context.user_data.setdefault("event_clash_confirmations", {})
+    now = time.monotonic()
+    for token, request in list(pending.items()):
+        if request["expires"] <= now:
+            del pending[token]
+    token = secrets.token_urlsafe(12)
+    pending[token] = {
+        "chat_id": update.effective_chat.id,
+        "user_id": update.effective_user.id,
+        "action": action,
+        "event_id": event_id,
+        "description": description,
+        "event_start": event_start,
+        "event_end": event_end,
+        "expires": now + 900,
+    }
+    details = "\n".join(
+        f"- {event['event_start'][:40]}: {event['description'][:200]}"
+        for event in clashes[:5]
+    )
+    remaining = len(clashes) - min(len(clashes), 5)
+    if remaining:
+        details += f"\n... and {remaining} more."
+    await message.reply_text(
+        f"Found {len(clashes)} event(s) starting on {event_start[:10]}:\n{details}\n\n"
+        f"Continue with event {'creation' if action == 'create' else 'modification'}, or cancel?",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Continue", callback_data=f"eventclash:continue:{token}"),
+            InlineKeyboardButton("Cancel", callback_data=f"eventclash:cancel:{token}"),
+        ]]),
+    )
+
+
+async def confirm_event_clash(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    parts = query.data.split(":")
+    if len(parts) != 3 or parts[1] not in ("continue", "cancel"):
+        await update.effective_message.reply_text("Sowwie, that confirmation is invalid.")
+        return
+    pending = context.user_data.get("event_clash_confirmations", {})
+    request = pending.get(parts[2])
+    if (not request or request["chat_id"] != update.effective_chat.id
+            or request["user_id"] != update.effective_user.id):
+        await update.effective_message.reply_text("This confirmation is unavailable. Send the command again.")
+        return
+    if request["expires"] <= time.monotonic():
+        del pending[parts[2]]
+        await update.effective_message.reply_text("This confirmation expired. Send the command again.")
+        return
+    if not await is_event_admin(update, context, request["action"]):
+        return
+    # Consume before any further await so the same confirmation cannot submit twice.
+    request = pending.pop(parts[2], None)
+    if request is None:
+        await update.effective_message.reply_text("This confirmation is unavailable. Send the command again.")
+        return
+    if parts[1] == "cancel":
+        await update.effective_message.reply_text("Event request cancelled.")
+        return
+    if request["action"] == "modify" and os.getenv("FURMEETS_MODIFYEVENT_ENABLED", "").lower() != "true":
+        await update.effective_message.reply_text(
+            "Event modification is disabled until the API's organisation check is enabled."
+        )
+        return
+    await submit_event(
+        update, request["action"], request["event_id"], request["description"],
+        request["event_start"], request["event_end"],
+    )
+
+
 async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_event_admin(update, context, "create"):
         return
     message = update.effective_message
-    chat = update.effective_chat
 
     usage = (
         "Use /createevent <start YYYY-MM-DD HH:MM:SS> | "
@@ -131,15 +242,7 @@ async def create_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await message.reply_text(usage)
         return
 
-    try:
-        await api.createEvent(chat.id, fields[2], fields[0], fields[1])
-    except httpx.HTTPError as error:
-        await message.reply_text(f"Sowwie, error creating event: {error}")
-        return
-    except ValueError:
-        await message.reply_text("Sowwie, the API returned an invalid response.")
-        return
-    await message.reply_text("Event created successfully!")
+    await check_event_clashes(update, context, "create", None, fields[2], fields[0], fields[1])
 
 
 async def modify_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -198,15 +301,9 @@ async def modify_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Event modification is disabled until the API's organisation check is enabled."
         )
         return
-    try:
-        await api.modifyEvent(int(fields[0]), chat.id, fields[3], fields[1], fields[2])
-    except httpx.HTTPError as error:
-        await message.reply_text(f"Sowwie, error modifying event: {error}")
-        return
-    except ValueError:
-        await message.reply_text("Sowwie, the API returned an invalid response.")
-        return
-    await message.reply_text("Event modified successfully!")
+    await check_event_clashes(
+        update, context, "modify", int(fields[0]), fields[3], fields[1], fields[2]
+    )
 
 
 async def select_event_to_modify(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -287,9 +384,16 @@ async def remove_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not recent:
             await message.reply_text("Sowwie, no recent events found.")
             return
-        lines = [f"{event['id']}: {event['description'][:50]}" for event in recent[:5]]
+        keyboard = [
+            [InlineKeyboardButton(
+                f"{event['id']}: {event['description'][:50]}",
+                callback_data=f"removeevent:{event['id']}",
+            )]
+            for event in recent[:5]
+        ]
         await message.reply_text(
-            "Recent events:\n" + "\n".join(lines) + "\nUse /removeevent <id> to delete an event."
+            "Select an event to get a command to copy and send:",
+            reply_markup=InlineKeyboardMarkup(keyboard),
         )
         return
 
@@ -303,3 +407,43 @@ async def remove_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await message.reply_text(f"Sowwie, error removing event: {error}")
         return
     await message.reply_text("Event removed successfully!")
+
+
+async def select_event_to_remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if not await is_event_admin(update, context, "remove"):
+        return
+    event_id = query.data.removeprefix("removeevent:")
+    if not event_id.isascii() or not event_id.isdigit() or int(event_id) <= 0:
+        await update.effective_message.reply_text("Sowwie, that event selection is invalid.")
+        return
+    try:
+        recent = await api.getRecentEvents(update.effective_chat.id)
+        if not isinstance(recent, list):
+            raise ValueError("Invalid recent events response")
+        if not any(
+            isinstance(event, dict)
+            and isinstance(event.get("id"), int)
+            and not isinstance(event["id"], bool)
+            and event["id"] == int(event_id)
+            for event in recent
+        ):
+            await update.effective_message.reply_text(
+                "That event is no longer in the recent list. Use /removeevent again."
+            )
+            return
+    except httpx.HTTPError as error:
+        await update.effective_message.reply_text(f"Sowwie, error fetching recent events: {error}")
+        return
+    except ValueError:
+        await update.effective_message.reply_text("Sowwie, the API returned an invalid response.")
+        return
+    command = f"/removeevent {event_id}"
+    await update.effective_message.reply_text(
+        f"Copy and send this command to remove the event:\n<code>{command}</code>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Copy command", copy_text=CopyTextButton(command))
+        ]]),
+    )

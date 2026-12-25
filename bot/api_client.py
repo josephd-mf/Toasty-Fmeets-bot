@@ -41,6 +41,14 @@ class furmeetsApi:
         response.raise_for_status()
         return response.json()
 
+    async def getEventClashes(self, date, exclude_id=None):
+        params = {"date": date}
+        if exclude_id is not None:
+            params["exclude_id"] = exclude_id
+        response = await self.client.get("/events/clash", params=params)
+        response.raise_for_status()
+        return response.json()
+
     async def modifyEvent(self, event_id, external_id, description, event_start, event_end):
         response = await self.client.put(
             f"/events/{event_id}",

@@ -7,11 +7,11 @@ import httpx
 
 import main
 from bot.api_client import furmeetsApi
-from bot.handlers import associate, channel_command, create_event, events
+from bot.handlers import associate, channel_command, confirm_event_clash, create_event, events
 from main import post_shutdown
 from telegram import Bot, Update
 from telegram.error import TelegramError
-from telegram.ext import CommandHandler, MessageHandler
+from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 
 
 class ApiClientTests(unittest.IsolatedAsyncioTestCase):
@@ -98,6 +98,29 @@ class ApiClientTests(unittest.IsolatedAsyncioTestCase):
             api = furmeetsApi()
         with self.assertRaises(httpx.HTTPStatusError):
             await api.createEvent(-10012345, "Meet", "start", "end")
+
+    async def test_clash_query_and_http_errors(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.params.get("date") == "invalid":
+                return httpx.Response(422)
+            return httpx.Response(200, json=[])
+
+        client = httpx.AsyncClient(
+            base_url="https://example.test/api/v1", transport=httpx.MockTransport(respond)
+        )
+        self.addAsyncCleanup(client.aclose)
+        with patch("bot.api_client.httpx.AsyncClient", return_value=client):
+            api = furmeetsApi()
+        self.assertEqual(await api.getEventClashes("2027-01-30"), [])
+        self.assertEqual(await api.getEventClashes("2027-01-30", 7), [])
+        self.assertEqual(requests[0].url.path, "/api/v1/events/clash")
+        self.assertEqual(dict(requests[0].url.params), {"date": "2027-01-30"})
+        self.assertEqual(dict(requests[1].url.params), {"date": "2027-01-30", "exclude_id": "7"})
+        with self.assertRaises(httpx.HTTPStatusError):
+            await api.getEventClashes("invalid")
 
 
 class AssociateHandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -196,6 +219,19 @@ class EventHandlerTests(unittest.IsolatedAsyncioTestCase):
             and call.args[0].callback is main.remove_event
             for call in app.add_handler.call_args_list
         ))
+        self.assertTrue(any(
+            isinstance(call.args[0], CallbackQueryHandler)
+            and call.args[0].callback is main.select_event_to_remove
+            and call.args[0].pattern.match("removeevent:7")
+            and not call.args[0].pattern.match("modifyevent:7")
+            for call in app.add_handler.call_args_list
+        ))
+        self.assertTrue(any(
+            isinstance(call.args[0], CallbackQueryHandler)
+            and call.args[0].callback is main.confirm_event_clash
+            and call.args[0].pattern.match("eventclash:continue:token")
+            for call in app.add_handler.call_args_list
+        ))
 
     async def test_events_passes_chat_id(self):
         message = SimpleNamespace(reply_text=AsyncMock())
@@ -260,6 +296,10 @@ class EventHandlerTests(unittest.IsolatedAsyncioTestCase):
 
 class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        clash_patch = patch("bot.handlers.api.getEventClashes", new_callable=AsyncMock)
+        self.clashes = clash_patch.start()
+        self.clashes.return_value = []
+        self.addCleanup(clash_patch.stop)
         self.message = SimpleNamespace(
             text="/createevent 2027-01-30 12:00:00 | 2027-01-30 14:00:00 | Community meetup",
             sender_chat=None,
@@ -271,6 +311,7 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
             effective_user=SimpleNamespace(id=42),
         )
         self.context = SimpleNamespace(
+            user_data={},
             bot=SimpleNamespace(get_chat_member=AsyncMock(
                 return_value=SimpleNamespace(status="administrator")
             ))
@@ -287,6 +328,7 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
                     -10012345, "Community meetup",
                     "2027-01-30 12:00:00", "2027-01-30 14:00:00",
                 )
+                self.clashes.assert_awaited_with("2027-01-30", None)
                 self.message.reply_text.assert_awaited_with("Event created successfully!")
 
     async def test_rejects_non_admin_private_and_anonymous_messages(self):
@@ -346,3 +388,75 @@ class CreateEventHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.message.reply_text.assert_awaited_once_with(
             "Sowwie, error creating event: unavailable"
         )
+
+    async def test_clash_requires_confirmation_and_is_single_use(self):
+        self.clashes.return_value = [
+            {"description": "Other meet", "event_start": "2027-01-30 09:00:00"}
+        ]
+        with patch("bot.handlers.api.createEvent", new_callable=AsyncMock) as create:
+            await create_event(self.update, self.context)
+            create.assert_not_awaited()
+            reply = self.message.reply_text.await_args
+            self.assertIn("2027-01-30 09:00:00: Other meet", reply.args[0])
+            button = reply.kwargs["reply_markup"].inline_keyboard[0][0]
+            self.update.callback_query = SimpleNamespace(data=button.callback_data, answer=AsyncMock())
+            await confirm_event_clash(self.update, self.context)
+            await confirm_event_clash(self.update, self.context)
+        create.assert_awaited_once_with(
+            -10012345, "Community meetup", "2027-01-30 12:00:00", "2027-01-30 14:00:00"
+        )
+        self.assertIn("unavailable", self.message.reply_text.await_args.args[0])
+
+    async def test_cancel_and_other_user_cannot_submit(self):
+        self.clashes.return_value = [
+            {"description": "Other meet", "event_start": "2027-01-30 09:00:00"}
+        ]
+        with patch("bot.handlers.api.createEvent", new_callable=AsyncMock) as create:
+            await create_event(self.update, self.context)
+            buttons = self.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[0]
+            self.update.callback_query = SimpleNamespace(data=buttons[0].callback_data, answer=AsyncMock())
+            self.update.effective_user.id = 43
+            await confirm_event_clash(self.update, self.context)
+            self.assertIn("unavailable", self.message.reply_text.await_args.args[0])
+            self.update.effective_user.id = 42
+            self.update.effective_chat.id = -10099999
+            await confirm_event_clash(self.update, self.context)
+            self.assertIn("unavailable", self.message.reply_text.await_args.args[0])
+            self.update.effective_chat.id = -10012345
+            self.update.callback_query.data = buttons[1].callback_data
+            await confirm_event_clash(self.update, self.context)
+            self.update.callback_query.data = buttons[0].callback_data
+            await confirm_event_clash(self.update, self.context)
+        create.assert_not_awaited()
+
+    async def test_check_failures_do_not_create(self):
+        for result in (httpx.ConnectError("unavailable"), {"data": []}, [{}]):
+            with self.subTest(result=result):
+                self.message.reply_text.reset_mock()
+                self.clashes.reset_mock(side_effect=True, return_value=True)
+                if isinstance(result, Exception):
+                    self.clashes.side_effect = result
+                else:
+                    self.clashes.return_value = result
+                with patch("bot.handlers.api.createEvent", new_callable=AsyncMock) as create:
+                    await create_event(self.update, self.context)
+                create.assert_not_awaited()
+                self.assertIn("Sowwie", self.message.reply_text.await_args.args[0])
+
+    async def test_confirmation_expiry_and_admin_recheck(self):
+        self.clashes.return_value = [
+            {"description": "Other meet", "event_start": "2027-01-30 09:00:00"}
+        ]
+        with patch("bot.handlers.api.createEvent", new_callable=AsyncMock) as create:
+            with patch("bot.handlers.time.monotonic", return_value=100):
+                await create_event(self.update, self.context)
+            button = self.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+            self.update.callback_query = SimpleNamespace(data=button.callback_data, answer=AsyncMock())
+            self.context.bot.get_chat_member.return_value.status = "member"
+            with patch("bot.handlers.time.monotonic", return_value=101):
+                await confirm_event_clash(self.update, self.context)
+            self.context.bot.get_chat_member.return_value.status = "administrator"
+            with patch("bot.handlers.time.monotonic", return_value=1000):
+                await confirm_event_clash(self.update, self.context)
+            self.assertIn("expired", self.message.reply_text.await_args.args[0])
+        create.assert_not_awaited()

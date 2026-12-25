@@ -10,7 +10,8 @@ from telegram.ext import (
 
 from bot.handlers import (
     start, events, api, associate, create_event, channel_command,
-    modify_event, select_event_to_modify, remove_event,
+    modify_event, select_event_to_modify, remove_event, select_event_to_remove,
+    confirm_event_clash,
 )
 
 load_dotenv()
@@ -54,6 +55,14 @@ def main():
 
     application.add_handler(
         CallbackQueryHandler(select_event_to_modify, pattern=r"^modifyevent:")
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(select_event_to_remove, pattern=r"^removeevent:")
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(confirm_event_clash, pattern=r"^eventclash:")
     )
 
     application.add_handler(
