@@ -76,6 +76,21 @@ that API protection is deployed, set `FURMEETS_MODIFYEVENT_ENABLED=true` in
 `.env` and restart the bot. Event updates are disabled by default; listing
 recent events remains available.
 
+### `/removeevent`
+
+In an associated group or supergroup, identified administrators and owners can
+send `/removeevent` to list the five most recently created events and their IDs.
+To delete an event, send:
+
+```text
+/removeevent <id>
+```
+
+Deletion is immediate. The bot sends `DELETE /events/{id}` with the Telegram
+source and chat ID. The API must verify that the event belongs to the
+organisation associated with the active, verified channel. Channel identifiers
+do not authenticate API callers; the API must not be exposed to untrusted clients.
+
 ## Running the bot
 
 Install the dependencies in a Python virtual environment and configure a

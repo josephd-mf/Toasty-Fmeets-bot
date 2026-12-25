@@ -7,7 +7,7 @@ import httpx
 from telegram.error import TelegramError
 
 from bot.api_client import furmeetsApi
-from bot.handlers import modify_event, select_event_to_modify
+from bot.handlers import modify_event, remove_event, select_event_to_modify
 
 
 EVENT = {
@@ -219,4 +219,129 @@ class ModifyEventHandlerTests(unittest.IsolatedAsyncioTestCase):
         modify.assert_not_awaited()
         self.message.reply_text.assert_awaited_once_with(
             "Event modification is disabled until the API's organisation check is enabled."
+        )
+
+
+class RemoveEventApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delete_sends_telegram_payload_and_accepts_empty_response(self):
+        def respond(request):
+            self.assertEqual(request.method, "DELETE")
+            self.assertEqual(request.url.path, "/api/v1/events/7")
+            self.assertEqual(json.loads(request.content), {
+                "source": "telegram",
+                "external_id": "-10012345",
+            })
+            return httpx.Response(204)
+
+        client = httpx.AsyncClient(
+            base_url="https://example.test/api/v1",
+            transport=httpx.MockTransport(respond),
+        )
+        self.addAsyncCleanup(client.aclose)
+        with patch("bot.api_client.httpx.AsyncClient", return_value=client):
+            api = furmeetsApi()
+        self.assertIsNone(await api.deleteEvent(7, -10012345))
+
+    async def test_delete_propagates_http_error(self):
+        client = httpx.AsyncClient(
+            base_url="https://example.test",
+            transport=httpx.MockTransport(lambda request: httpx.Response(403)),
+        )
+        self.addAsyncCleanup(client.aclose)
+        with patch("bot.api_client.httpx.AsyncClient", return_value=client):
+            api = furmeetsApi()
+        with self.assertRaises(httpx.HTTPStatusError):
+            await api.deleteEvent(7, -10012345)
+
+
+class RemoveEventHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.message = SimpleNamespace(
+            text="/removeevent", sender_chat=None, reply_text=AsyncMock()
+        )
+        self.update = SimpleNamespace(
+            effective_message=self.message,
+            effective_chat=SimpleNamespace(id=-10012345, type="supergroup"),
+            effective_user=SimpleNamespace(id=42),
+        )
+        self.context = SimpleNamespace(
+            bot=SimpleNamespace(get_chat_member=AsyncMock(
+                return_value=SimpleNamespace(status="administrator")
+            ))
+        )
+
+    async def test_lists_recent_events_without_deleting(self):
+        with patch("bot.handlers.api.getRecentEvents", new_callable=AsyncMock) as recent:
+            with patch("bot.handlers.api.deleteEvent", new_callable=AsyncMock) as delete:
+                recent.return_value = [EVENT]
+                await remove_event(self.update, self.context)
+        recent.assert_awaited_once_with(-10012345)
+        delete.assert_not_awaited()
+        self.message.reply_text.assert_awaited_once_with(
+            "Recent events:\n7: Meet <friends> | snacks\n"
+            "Use /removeevent <id> to delete an event."
+        )
+
+    async def test_admin_and_owner_can_delete(self):
+        self.message.text = "/removeevent 7"
+        for status in ("administrator", "creator"):
+            with self.subTest(status=status):
+                self.context.bot.get_chat_member.return_value.status = status
+                self.message.reply_text.reset_mock()
+                with patch("bot.handlers.api.deleteEvent", new_callable=AsyncMock) as delete:
+                    await remove_event(self.update, self.context)
+                delete.assert_awaited_once_with(7, -10012345)
+                self.message.reply_text.assert_awaited_once_with("Event removed successfully!")
+
+    async def test_rejects_unauthorised_and_invalid_requests(self):
+        for case in ("member", "anonymous", "private", "lookup_failure", "bad_id",
+                     "zero", "unicode_id", "extra_argument"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.message.text = "/removeevent 7"
+                if case == "member":
+                    self.context.bot.get_chat_member.return_value.status = "member"
+                elif case == "anonymous":
+                    self.message.sender_chat = SimpleNamespace(id=-10012345)
+                elif case == "private":
+                    self.update.effective_chat.type = "private"
+                elif case == "lookup_failure":
+                    self.context.bot.get_chat_member.side_effect = TelegramError("unavailable")
+                elif case == "bad_id":
+                    self.message.text = "/removeevent ../7"
+                elif case == "zero":
+                    self.message.text = "/removeevent 0"
+                elif case == "unicode_id":
+                    self.message.text = "/removeevent \u0667"
+                else:
+                    self.message.text = "/removeevent 7 extra"
+                with patch("bot.handlers.api.deleteEvent", new_callable=AsyncMock) as delete:
+                    await remove_event(self.update, self.context)
+                delete.assert_not_awaited()
+                self.message.reply_text.assert_awaited_once()
+
+    async def test_recent_errors_and_empty_list(self):
+        for result, expected in (
+            ([], "Sowwie, no recent events found."),
+            ([{"id": True, "description": "Meet"}], "Sowwie, the API returned an invalid response."),
+            ({"data": []}, "Sowwie, the API returned an invalid response."),
+            (httpx.ConnectError("unavailable"), "Sowwie, error fetching recent events: unavailable"),
+        ):
+            with self.subTest(result=result):
+                self.message.reply_text.reset_mock()
+                with patch("bot.handlers.api.getRecentEvents", new_callable=AsyncMock) as recent:
+                    if isinstance(result, Exception):
+                        recent.side_effect = result
+                    else:
+                        recent.return_value = result
+                    await remove_event(self.update, self.context)
+                self.message.reply_text.assert_awaited_once_with(expected)
+
+    async def test_delete_error_is_reported(self):
+        self.message.text = "/removeevent 7"
+        with patch("bot.handlers.api.deleteEvent", new_callable=AsyncMock) as delete:
+            delete.side_effect = httpx.ConnectError("unavailable")
+            await remove_event(self.update, self.context)
+        self.message.reply_text.assert_awaited_once_with(
+            "Sowwie, error removing event: unavailable"
         )

@@ -19,7 +19,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     "Use /assoc <association code> to associate.\n" \
     "Group admins: /createevent <start YYYY-MM-DD HH:MM:SS> | "
     "<end YYYY-MM-DD HH:MM:SS> | <description>\n"
-    "Use /modifyevent to select a recent event." \
+    "Use /modifyevent to select a recent event.\n"
+    "Use /removeevent to list or remove recent events." \
     "")
 
 async def events(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -256,3 +257,49 @@ async def select_event_to_modify(update: Update, context: ContextTypes.DEFAULT_T
             InlineKeyboardButton("Copy command", copy_text=CopyTextButton(command))
         ]]),
     )
+
+
+async def remove_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_event_admin(update, context, "remove"):
+        return
+    message = update.effective_message
+    chat = update.effective_chat
+    parts = message.text.split()
+    if len(parts) == 1:
+        try:
+            recent = await api.getRecentEvents(chat.id)
+            if not isinstance(recent, list) or any(
+                not isinstance(event, dict)
+                or not isinstance(event.get("id"), int)
+                or isinstance(event["id"], bool)
+                or event["id"] <= 0
+                or not isinstance(event.get("description"), str)
+                or not event["description"]
+                for event in recent
+            ):
+                raise ValueError("Invalid recent events response")
+        except httpx.HTTPError as error:
+            await message.reply_text(f"Sowwie, error fetching recent events: {error}")
+            return
+        except ValueError:
+            await message.reply_text("Sowwie, the API returned an invalid response.")
+            return
+        if not recent:
+            await message.reply_text("Sowwie, no recent events found.")
+            return
+        lines = [f"{event['id']}: {event['description'][:50]}" for event in recent[:5]]
+        await message.reply_text(
+            "Recent events:\n" + "\n".join(lines) + "\nUse /removeevent <id> to delete an event."
+        )
+        return
+
+    if (len(parts) != 2 or not parts[1].isascii() or not parts[1].isdigit()
+            or int(parts[1]) <= 0):
+        await message.reply_text("Use /removeevent <id> with a positive event ID.")
+        return
+    try:
+        await api.deleteEvent(int(parts[1]), chat.id)
+    except httpx.HTTPError as error:
+        await message.reply_text(f"Sowwie, error removing event: {error}")
+        return
+    await message.reply_text("Event removed successfully!")

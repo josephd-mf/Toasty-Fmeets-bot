@@ -11,7 +11,7 @@ from bot.handlers import associate, channel_command, create_event, events
 from main import post_shutdown
 from telegram import Bot, Update
 from telegram.error import TelegramError
-from telegram.ext import MessageHandler
+from telegram.ext import CommandHandler, MessageHandler
 
 
 class ApiClientTests(unittest.IsolatedAsyncioTestCase):
@@ -182,6 +182,21 @@ class AssociateHandlerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class EventHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def test_remove_event_command_is_registered(self):
+        app = MagicMock()
+        builder = MagicMock()
+        builder.token.return_value = builder
+        builder.post_shutdown.return_value = builder
+        builder.build.return_value = app
+        with patch("main.ApplicationBuilder", return_value=builder):
+            main.main()
+        self.assertTrue(any(
+            isinstance(call.args[0], CommandHandler)
+            and "removeevent" in call.args[0].commands
+            and call.args[0].callback is main.remove_event
+            for call in app.add_handler.call_args_list
+        ))
+
     async def test_events_passes_chat_id(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(effective_message=message, effective_chat=SimpleNamespace(id=-10012345))
