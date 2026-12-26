@@ -15,6 +15,47 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 
 
 class ApiClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_api_key_is_sent_on_all_requests(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={})
+
+        transport = httpx.MockTransport(respond)
+        real_async_client = httpx.AsyncClient
+
+        def make_client(**kwargs):
+            return real_async_client(transport=transport, **kwargs)
+
+        with patch("bot.api_client.API_KEY", "test-api-key"), \
+             patch("bot.api_client.API_URL", "https://example.test"), \
+             patch("bot.api_client.httpx.AsyncClient", side_effect=make_client):
+            api = furmeetsApi()
+        self.addAsyncCleanup(api.close)
+
+        await api.getEvents("123")
+        await api.createEvent("123", "Meet", "start", "end")
+        await api.getRecentEvents("123")
+        await api.getEventClashes("2027-01-30")
+        await api.modifyEvent(1, "123", "Meet", "start", "end")
+        await api.deleteEvent(1, "123")
+        await api.getEventById(1)
+        await api.associate("code", "123")
+
+        self.assertEqual(len(requests), 8)
+        for request in requests:
+            self.assertEqual(request.headers["Authorization"], "Bearer test-api-key")
+
+    async def test_missing_api_key_warns_and_omits_authorization(self):
+        with patch("bot.api_client.API_KEY", None), \
+             patch("bot.api_client.API_URL", "https://example.test"), \
+             self.assertLogs("bot.api_client", level="WARNING") as logs:
+            api = furmeetsApi()
+        self.addAsyncCleanup(api.close)
+        self.assertIn("FURMEETS_API_KEY is not set", logs.output[0])
+        self.assertNotIn("Authorization", api.client.headers)
+
     async def test_events_and_shutdown(self):
         def respond(request):
             self.assertEqual(request.url.path, "/events")

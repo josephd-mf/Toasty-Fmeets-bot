@@ -95,7 +95,7 @@ do not authenticate API callers; the API must not be exposed to untrusted client
 ## Running the bot
 
 Install the dependencies in a Python virtual environment and configure a
-Telegram bot token and the fmeets API base URL:
+Telegram bot token, fmeets API base URL, and fmeets API key:
 
 ```powershell
 python -m venv venv
@@ -108,9 +108,13 @@ Create a `.env` file in the project directory:
 ```text
 TELEGRAM_BOT_TOKEN=your-telegram-bot-token
 FURMEETS_API_URL=https://your-api.example
+FURMEETS_API_KEY=your-fmeets-api-key
 ```
 
-Keep the token private. Start the bot with:
+The bot sends the API key as an `Authorization: Bearer` header on fmeets API
+requests. If the key is missing, it logs a warning and sends requests without
+authentication. Keep both credentials private and use HTTPS for the API URL.
+Start the bot with:
 
 ```powershell
 python main.py

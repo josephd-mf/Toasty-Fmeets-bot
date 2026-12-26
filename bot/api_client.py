@@ -1,18 +1,26 @@
-import httpx
+import logging
 import os
 
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
 
-API_KEY = os.getenv("TELEGRAM_BOT_TOKEN")
+API_KEY = os.getenv("FURMEETS_API_KEY")
 API_URL = os.getenv("FURMEETS_API_URL")
+logger = logging.getLogger(__name__)
 
 class furmeetsApi:
     def __init__(self):
+       headers = {}
+       if API_KEY:
+           headers["Authorization"] = f"Bearer {API_KEY}"
+       else:
+           logger.warning("FURMEETS_API_KEY is not set; API requests will be unauthenticated")
        self.client = httpx.AsyncClient(
            base_url=API_URL,
-           timeout=15.0
+           timeout=15.0,
+           headers=headers,
        )
 
     async def getEvents(self, external_id):
