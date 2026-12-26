@@ -61,6 +61,34 @@ Confirmations expire after 15 minutes or a bot restart; to change the date,
 cancel and send an updated command. Clash checking is advisory, uses the start
 date only, and does not prevent other events being created in the meantime.
 
+### `/bulkcreateevents`
+
+In an associated group or supergroup, an identified administrator or owner can
+upload a CSV document with `/bulkcreateevents` as its caption, or reply to an
+uploaded CSV document with `/bulkcreateevents`. If Telegram does not provide the
+document in the reply, upload it with the command as its caption instead. If the
+bot does not receive captioned documents, check its group privacy settings.
+
+The filename must end in `.csv`, its MIME type must be `text/csv`, and it must
+be UTF-8 and at most 256 KiB. It must contain 1–25 events and exactly these
+headers in order:
+
+```csv
+description,event_start,event_end
+Community meetup,2027-01-30 12:00:00,2027-01-30 14:00:00
+```
+
+Dates use the same format as `/createevent`. The entire file is validated
+before importing. The bot checks each event for clashes and automatically
+creates it if there are none. When a clash is found, the initiating administrator
+can add or skip that event. Clash checks use the same advisory date-only logic as
+`/createevent`. The final summary reports created, skipped and failed records.
+Individual API failures do not roll back earlier creations; check whether a
+failed creation succeeded before retrying.
+
+Each confirmation expires after 15 minutes. A bot restart interrupts the import;
+check the events already created before starting another import.
+
 ### `/modifyevent`
 
 In an associated group or supergroup, identified administrators and owners can

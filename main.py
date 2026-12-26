@@ -13,6 +13,7 @@ from bot.handlers import (
     modify_event, select_event_to_modify, remove_event, select_event_to_remove,
     confirm_event_clash,
 )
+from bot.bulk_events import bulk_create_events, confirm_bulk_event
 
 load_dotenv()
 
@@ -46,6 +47,10 @@ def main():
     )
 
     application.add_handler(
+        CommandHandler("bulkcreateevents", bulk_create_events)
+    )
+
+    application.add_handler(
         CommandHandler("modifyevent", modify_event)
     )
 
@@ -66,10 +71,23 @@ def main():
     )
 
     application.add_handler(
+        CallbackQueryHandler(confirm_bulk_event, pattern=r"^bulkcreate:")
+    )
+
+    application.add_handler(
         MessageHandler(
             filters.UpdateType.CHANNEL_POST
             & filters.Regex(r"(?i)^/(?:assoc|events)(?:@\w+)?(?:\s|$)"),
             channel_command,
+        )
+    )
+
+    application.add_handler(
+        MessageHandler(
+            filters.UpdateType.MESSAGE
+            & filters.Document.ALL
+            & filters.CaptionRegex(r"(?i)^/bulkcreateevents(?:@\w+)?(?:\s|$)"),
+            bulk_create_events,
         )
     )
 

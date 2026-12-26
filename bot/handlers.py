@@ -21,6 +21,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     "Use /assoc <association code> to associate.\n" \
     "Group admins: /createevent <start YYYY-MM-DD HH:MM:SS> | "
     "<end YYYY-MM-DD HH:MM:SS> | <description>\n"
+    "Upload a CSV with /bulkcreateevents as its caption to create multiple events.\n"
     "Use /modifyevent to select a recent event.\n"
     "Use /removeevent to list or remove recent events." \
     "")
